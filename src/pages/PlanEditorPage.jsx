@@ -169,6 +169,24 @@ export default function PlanEditorPage() {
     }
   }
 
+  async function handleZoneCreated({ nom, type_zone, polygone_local }) {
+    try {
+      await api.post("/zones-plan/", { plan: plan.id, nom, type_zone, polygone_local });
+      loadZones(plan.id);
+    } catch (err) {
+      window.alert(err.status === 405 ? t("plansQuartier.zoneCreateNotAllowed") : err.message);
+    }
+  }
+
+  async function handleZoneDeleted(zoneId) {
+    try {
+      await api.del(`/zones-plan/${zoneId}/`);
+      loadZones(plan.id);
+    } catch (err) {
+      window.alert(err.status === 405 ? t("plansQuartier.zoneCreateNotAllowed") : err.message);
+    }
+  }
+
   async function handleZonePublished(zoneId, fields, polygone, prix) {
     try {
       const centroide = polygone.reduce(
@@ -270,6 +288,8 @@ export default function PlanEditorPage() {
         onLotDetecteIgnored={handleLotDetecteIgnored}
         onZoneUpdated={handleZoneUpdated}
         onZonePublished={handleZonePublished}
+        onZoneCreated={handleZoneCreated}
+        onZoneDeleted={handleZoneDeleted}
         height={620}
       />
     </div>

@@ -39,6 +39,24 @@ function localPointToLatLng(fx, fy, position) {
   };
 }
 
+/**
+ * Inverse exact de localPointToLatLng : lat/lng absolue -> point local
+ * fractionnaire de l'image du plan. Sert a stocker les zones dessinees a la
+ * main dans le meme format (polygone_local) que les zones detectees, pour
+ * qu'elles suivent l'image si on la repositionne ensuite.
+ */
+function latLngToLocalPoint(lat, lng, position) {
+  const { centerLat, centerLng, largeurM, hauteurM, rotationDeg } = position;
+  const dyScreen = (centerLat - lat) * 111320;
+  const dxScreen = (lng - centerLng) * 111320 * Math.cos((centerLat * Math.PI) / 180);
+  const rad = (rotationDeg * Math.PI) / 180;
+  const dxLocal = dxScreen * Math.cos(rad) + dyScreen * Math.sin(rad);
+  const dyLocal = -dxScreen * Math.sin(rad) + dyScreen * Math.cos(rad);
+  return { x: dxLocal / largeurM + 0.5, y: dyLocal / hauteurM + 0.5 };
+}
+
+const TYPES_ZONES = ["espace_vert", "espace_public", "equipement_public", "mosquee", "autre"];
+
 function polygonCentroid(points) {
   const n = points.length;
   const lat = points.reduce((sum, p) => sum + p.lat, 0) / n;
@@ -46,15 +64,24 @@ function polygonCentroid(points) {
   return { lat, lng };
 }
 
-// Zones non-vendables (espace vert, equipement public, mosquee...) : rendu
-// purement visuel/informatif, jamais cliquable, pour que le plan affiche
-// corresponde fidelement au document source.
+// Zones non-vendables (espace vert, equipement public, mosquee...) : detectees
+// depuis le PDF ou dessinees a la main ; cliquables pour editer leurs infos.
 const COULEURS_ZONES = {
   espace_vert: { fill: "#86efac", stroke: "#15803d" },
   espace_public: { fill: "#fde68a", stroke: "#b45309" },
   equipement_public: { fill: "#93c5fd", stroke: "#1d4ed8" },
   mosquee: { fill: "#c4b5fd", stroke: "#6d28d9" },
   autre: { fill: "#d1d5db", stroke: "#4b5563" },
+};
+
+// Icone prefixee au nom de la zone sur la carte, pour reperer d'un coup
+// d'oeil mosquees et parcs parmi les lots.
+const ICONES_ZONES = {
+  espace_vert: "🌳",
+  espace_public: "🏞️",
+  equipement_public: "🏛️",
+  mosquee: "🕌",
+  autre: "📍",
 };
 
 function PlanImageOverlay({ map, image, position, editable, zoom, onPositionChange }) {
@@ -236,6 +263,8 @@ export default function GoogleMapPlanEditor({
   onLotDetecteIgnored,
   onZoneUpdated,
   onZonePublished,
+  onZoneCreated,
+  onZoneDeleted,
   quartierId = null,
   height = 560,
 }) {
@@ -247,6 +276,9 @@ export default function GoogleMapPlanEditor({
   const [drawingPoints, setDrawingPoints] = useState(null);
   const [selectedLotDetecte, setSelectedLotDetecte] = useState(null);
   const [selectedZone, setSelectedZone] = useState(null);
+  // "lot" = parcelle liee a un bien terrain ; "zone" = parc/espace vert/
+  // equipement... (ZonePlan, affichee telle quelle sur le plan client).
+  const [drawingKind, setDrawingKind] = useState("lot");
 
   const center = useMemo(
     () => ({ lat: position.centerLat ?? DEFAULT_CENTER.lat, lng: position.centerLng ?? DEFAULT_CENTER.lng }),
@@ -267,8 +299,17 @@ export default function GoogleMapPlanEditor({
     setDrawingPoints((prev) => [...prev, { lat: e.latLng.lat(), lng: e.latLng.lng() }]);
   }
 
-  function startDrawing() {
+  function startDrawing(kind = "lot") {
+    setDrawingKind(kind);
+    setSelectedZone(null);
     setDrawingPoints([]);
+  }
+
+  function confirmPendingZone({ nom, typeZone }) {
+    if (!pendingPolygon) return;
+    const polygoneLocal = pendingPolygon.map((p) => latLngToLocalPoint(p.lat, p.lng, position));
+    onZoneCreated?.({ nom, type_zone: typeZone, polygone_local: polygoneLocal });
+    setPendingPolygon(null);
   }
 
   function undoLastPoint() {
@@ -299,6 +340,7 @@ export default function GoogleMapPlanEditor({
 
   function handleLotDetecteClick(lotDetecte) {
     if (drawingPoints !== null) return;
+    setDrawingKind("lot");
     const polygone = lotDetecte.polygone_local.map((p) => localPointToLatLng(p.x, p.y, position));
     setPendingPolygon(polygone);
     setSelectedLotDetecte(lotDetecte);
@@ -363,7 +405,12 @@ export default function GoogleMapPlanEditor({
           <Marker
             key={`zone-label-${zone.id}`}
             position={polygonCentroid(zone.polygone_local.map((p) => localPointToLatLng(p.x, p.y, position)))}
-            label={{ text: zone.nom, fontSize: "10px", fontWeight: "600", color: "#1f2937" }}
+            label={{
+              text: `${ICONES_ZONES[zone.type_zone] || ICONES_ZONES.autre} ${zone.nom}`,
+              fontSize: "11px",
+              fontWeight: "700",
+              color: "#1f2937",
+            }}
             icon={{
               url: "data:image/svg+xml;charset=UTF-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/%3E",
             }}
@@ -470,14 +517,21 @@ export default function GoogleMapPlanEditor({
       </GoogleMap>
 
       {drawingEnabled && drawingPoints === null && !pendingPolygon && (
-        <button
-          type="button"
-          className="btn btn-primary btn-small"
-          onClick={startDrawing}
-          style={{ position: "absolute", top: 12, left: 12, zIndex: 5 }}
-        >
-          {t("plansQuartier.startDrawing")}
-        </button>
+        <div style={{ position: "absolute", top: 12, left: 12, zIndex: 5, display: "flex", gap: "0.5rem" }}>
+          <button type="button" className="btn btn-primary btn-small" onClick={() => startDrawing("lot")}>
+            {t("plansQuartier.startDrawing")}
+          </button>
+          {onZoneCreated && (
+            <button
+              type="button"
+              className="btn btn-small"
+              onClick={() => startDrawing("zone")}
+              style={{ background: "#15803d", color: "#fff", border: "none" }}
+            >
+              {t("plansQuartier.startDrawingZone")}
+            </button>
+          )}
+        </div>
       )}
 
       {drawingPoints !== null && (
@@ -509,7 +563,11 @@ export default function GoogleMapPlanEditor({
         </div>
       )}
 
-      {pendingPolygon && (
+      {pendingPolygon && drawingKind === "zone" && (
+        <PendingZoneForm onConfirm={confirmPendingZone} onCancel={cancelPendingPolygon} />
+      )}
+
+      {pendingPolygon && drawingKind === "lot" && (
         <PendingLotForm
           onConfirm={confirmPendingPolygon}
           onCancel={cancelPendingPolygon}
@@ -532,15 +590,80 @@ export default function GoogleMapPlanEditor({
             setSelectedZone(null);
           }}
           onCancel={() => setSelectedZone(null)}
+          onDelete={
+            onZoneDeleted
+              ? () => {
+                  onZoneDeleted(selectedZone.id);
+                  setSelectedZone(null);
+                }
+              : null
+          }
         />
       )}
     </div>
   );
 }
 
-function ZoneInfoForm({ zone, onSave, onPublish, onCancel }) {
+function PendingZoneForm({ onConfirm, onCancel }) {
+  const { t } = useTranslation();
+  const [nom, setNom] = useState("");
+  const [typeZone, setTypeZone] = useState("espace_vert");
+
+  return (
+    <div
+      style={{
+        position: "absolute",
+        bottom: 12,
+        right: 12,
+        background: "#fff",
+        borderRadius: 8,
+        padding: "0.9rem",
+        boxShadow: "0 4px 16px rgba(0,0,0,0.2)",
+        width: 280,
+        zIndex: 5,
+      }}
+    >
+      <div style={{ fontWeight: 700, marginBottom: "0.5rem" }}>{t("plansQuartier.newZone")}</div>
+      <label style={{ display: "flex", flexDirection: "column", gap: "0.25rem", marginBottom: "0.5rem" }}>
+        <span style={{ fontSize: "0.8rem" }}>{t("plansQuartier.fieldZoneType")}</span>
+        <select value={typeZone} onChange={(e) => setTypeZone(e.target.value)}>
+          {TYPES_ZONES.map((type) => (
+            <option key={type} value={type}>
+              {t(`plansQuartier.typeZone.${type}`)}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label style={{ display: "flex", flexDirection: "column", gap: "0.25rem", marginBottom: "0.75rem" }}>
+        <span style={{ fontSize: "0.8rem" }}>{t("plansQuartier.fieldZoneNom")}</span>
+        <input
+          value={nom}
+          onChange={(e) => setNom(e.target.value)}
+          placeholder={t("plansQuartier.zoneNomPlaceholder")}
+          autoFocus
+        />
+      </label>
+      <div style={{ display: "flex", gap: "0.5rem" }}>
+        <button type="button" className="btn btn-ghost btn-small" onClick={onCancel}>
+          {t("common.cancel")}
+        </button>
+        <button
+          type="button"
+          className="btn btn-primary btn-small"
+          disabled={!nom.trim()}
+          onClick={() => onConfirm({ nom: nom.trim(), typeZone })}
+        >
+          {t("common.save")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function ZoneInfoForm({ zone, onSave, onPublish, onCancel, onDelete }) {
   const { t } = useTranslation();
   const [nom, setNom] = useState(zone.nom);
+  const [typeZone, setTypeZone] = useState(zone.type_zone || "autre");
   const [description, setDescription] = useState(zone.description || "");
   const [moughataa, setMoughataa] = useState(zone.moughataa || "");
   const [adresse, setAdresse] = useState(zone.adresse || "");
@@ -556,6 +679,7 @@ function ZoneInfoForm({ zone, onSave, onPublish, onCancel }) {
   function champsActuels() {
     return {
       nom: nom.trim(),
+      type_zone: typeZone,
       description,
       moughataa: moughataa.trim(),
       adresse: adresse.trim(),
@@ -598,6 +722,16 @@ function ZoneInfoForm({ zone, onSave, onPublish, onCancel }) {
       }}
     >
       <div style={{ fontWeight: 700, marginBottom: "0.5rem" }}>{t("plansQuartier.zoneInfoTitle")}</div>
+      <label style={{ display: "flex", flexDirection: "column", gap: "0.25rem", marginBottom: "0.5rem" }}>
+        <span style={{ fontSize: "0.8rem" }}>{t("plansQuartier.fieldZoneType")}</span>
+        <select value={typeZone} onChange={(e) => setTypeZone(e.target.value)}>
+          {TYPES_ZONES.map((type) => (
+            <option key={type} value={type}>
+              {t(`plansQuartier.typeZone.${type}`)}
+            </option>
+          ))}
+        </select>
+      </label>
       <label style={{ display: "flex", flexDirection: "column", gap: "0.25rem", marginBottom: "0.5rem" }}>
         <span style={{ fontSize: "0.8rem" }}>{t("plansQuartier.fieldZoneNom")}</span>
         <input value={nom} onChange={(e) => setNom(e.target.value)} />
@@ -686,6 +820,18 @@ function ZoneInfoForm({ zone, onSave, onPublish, onCancel }) {
         {!zone.bien && (
           <button type="button" className="btn btn-primary btn-small" disabled={!peutPublier} onClick={handlePublish}>
             {t("plansQuartier.publishZone")}
+          </button>
+        )}
+        {onDelete && (
+          <button
+            type="button"
+            className="btn btn-small"
+            style={{ background: "#dc2626", color: "#fff", border: "none" }}
+            onClick={() => {
+              if (window.confirm(t("plansQuartier.confirmDeleteZone", { nom: zone.nom }))) onDelete();
+            }}
+          >
+            {t("common.delete")}
           </button>
         )}
       </div>

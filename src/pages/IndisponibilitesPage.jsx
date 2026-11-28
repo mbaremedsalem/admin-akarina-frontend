@@ -1,8 +1,12 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   AlertCircle,
+  CalendarDays,
   CalendarOff,
+  ImageOff,
+  MapPin,
+  Video,
   MessageSquare,
   Pencil,
   Plus,
@@ -11,6 +15,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { api } from "../api/client";
+import { useResource } from "../api/useResource";
 import AvailabilityCalendar from "../components/AvailabilityCalendar";
 import Modal from "../components/Modal";
 import ResourceForm from "../components/ResourceForm";
@@ -29,35 +34,82 @@ function typeTransactionLabel(t, type) {
   return { vente: t("bienForm.typeVente"), location: t("bienForm.typeLocation") }[type] ?? type;
 }
 
+function uniteLabel(t, unite) {
+  return {
+    forfait: t("bienForm.uniteForfait"),
+    jour: t("bienForm.uniteJour"),
+    "3jours": t("bienForm.unite3Jours"),
+    mois: t("bienForm.uniteMois"),
+  }[unite] ?? unite;
+}
+
+function statutLabel(t, statut) {
+  return {
+    disponible: t("bienForm.statutDisponible"),
+    attribue: t("bienForm.statutAttribue"),
+    pas_encore_disponible: t("bienForm.statutPasEncoreDisponible"),
+  }[statut] ?? statut;
+}
+
 export default function IndisponibilitesPage() {
   const { t } = useTranslation();
-  const [refInput, setRefInput] = useState("");
+  const [search, setSearch] = useState("");
   const [bien, setBien] = useState(null);
-  const [searchError, setSearchError] = useState(null);
-  const [searching, setSearching] = useState(false);
+  const [selectError, setSelectError] = useState(null);
+  const [selecting, setSelecting] = useState(null); // reference en cours de chargement
   const [modal, setModal] = useState(null);
 
-  async function handleSearch(e) {
-    e.preventDefault();
-    const ref = refInput.trim();
-    if (!ref) return;
-    setSearching(true);
-    setSearchError(null);
+  // Biens en location a la journee (jour, 3 jours, forfait) : les seuls qui
+  // ont un calendrier jour par jour. Les locations au mois utilisent un
+  // statut manuel et les ventes n'ont pas de reservation.
+  const { items: biensLocation, loading: listLoading, error: listError } = useResource("/biens/", {
+    type_transaction: "location",
+  });
+  // La liste /biens/ ne renvoie que la photo principale : on charge toutes
+  // les videos en un appel pour afficher celle de chaque bien sur sa carte.
+  const { items: videos } = useResource("/medias/", { type_media: "video" });
+  const videoParBien = useMemo(() => {
+    const map = new Map();
+    [...videos]
+      .sort((a, b) => (a.ordre ?? 0) - (b.ordre ?? 0))
+      .forEach((m) => {
+        if (m.fichier && !map.has(m.bien)) map.set(m.bien, m.fichier);
+      });
+    return map;
+  }, [videos]);
+
+  const biensCalendrier = useMemo(
+    () => biensLocation.filter((b) => b.unite_prix !== "mois"),
+    [biensLocation]
+  );
+
+  // Recherche locale par reference, titre, adresse, quartier ou ville.
+  const filteredBiens = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return biensCalendrier;
+    return biensCalendrier.filter((b) =>
+      [b.reference, b.titre, b.titre_ar, b.adresse_complete, b.quartier?.nom, b.ville?.nom]
+        .filter(Boolean)
+        .some((v) => String(v).toLowerCase().includes(q))
+    );
+  }, [biensCalendrier, search]);
+
+  async function selectBien(reference) {
+    setSelecting(reference);
+    setSelectError(null);
     try {
-      const data = await api.get(`/biens/${encodeURIComponent(ref)}/`);
+      const data = await api.get(`/biens/${encodeURIComponent(reference)}/`);
       setBien(data);
     } catch (err) {
-      setBien(null);
-      setSearchError(t("indisponibilites.searchNotFound"));
+      setSelectError(err.message);
     } finally {
-      setSearching(false);
+      setSelecting(null);
     }
   }
 
   function reset() {
     setBien(null);
-    setRefInput("");
-    setSearchError(null);
+    setSelectError(null);
   }
 
   async function reloadBien() {
@@ -109,27 +161,106 @@ export default function IndisponibilitesPage() {
         </h1>
       </div>
 
-      <form onSubmit={handleSearch} className="bien-search-form">
-        <div className="field-icon-wrap">
-          <Search className="icon" />
-          <input
-            value={refInput}
-            onChange={(e) => setRefInput(e.target.value)}
-            placeholder={t("indisponibilites.searchPlaceholder")}
-          />
-        </div>
-        <button type="submit" className="btn btn-primary" disabled={searching}>
-          {t("indisponibilites.searchButton")}
-        </button>
-      </form>
+      {!bien && (
+        <>
+          <div className="bien-search-form">
+            <div className="field-icon-wrap">
+              <Search className="icon" />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={t("indisponibilites.searchPlaceholder")}
+              />
+            </div>
+          </div>
 
-      {!bien && !searchError && <p className="muted">{t("indisponibilites.searchHint")}</p>}
+          <p className="muted">{t("indisponibilites.listHint")}</p>
 
-      {searchError && (
-        <div className="alert alert-error">
-          <AlertCircle className="icon-sm" />
-          <span>{searchError}</span>
-        </div>
+          {(listError || selectError) && (
+            <div className="alert alert-error">
+              <AlertCircle className="icon-sm" />
+              <span>{listError || selectError}</span>
+            </div>
+          )}
+
+          {listLoading ? (
+            <div className="empty-state">{t("common.loading")}</div>
+          ) : filteredBiens.length === 0 ? (
+            <div className="empty-state">
+              <CalendarOff className="icon" />
+              {t("indisponibilites.noBiens")}
+            </div>
+          ) : (
+            <div className="cal-bien-grid">
+              {filteredBiens.map((b) => {
+                const adresse = [b.adresse_complete, b.quartier?.nom, b.ville?.nom].filter(Boolean).join(", ");
+                const video = videoParBien.get(b.id);
+                return (
+                  <button
+                    type="button"
+                    key={b.reference}
+                    className="cal-bien-card"
+                    disabled={selecting !== null}
+                    onClick={() => selectBien(b.reference)}
+                  >
+                    <div
+                      className="cal-bien-card-media"
+                      onMouseEnter={(e) => e.currentTarget.querySelector("video")?.play().catch(() => {})}
+                      onMouseLeave={(e) => e.currentTarget.querySelector("video")?.pause()}
+                    >
+                      {video ? (
+                        <video
+                          src={video}
+                          poster={b.photo_principale || undefined}
+                          muted
+                          loop
+                          playsInline
+                          preload="metadata"
+                        />
+                      ) : b.photo_principale ? (
+                        <img src={b.photo_principale} alt="" loading="lazy" />
+                      ) : (
+                        <div className="cal-bien-card-noimg">
+                          <ImageOff className="icon" />
+                        </div>
+                      )}
+                      <span className="cal-bien-card-type">{typeBienLabel(t, b.type_bien)}</span>
+                      {video && (
+                        <span className="cal-bien-card-video">
+                          <Video className="icon-sm" />
+                          {t("medias.typeVideo")}
+                        </span>
+                      )}
+                      {b.statut_disponibilite && (
+                        <span className={"cal-bien-card-statut cal-statut-" + b.statut_disponibilite}>
+                          {statutLabel(t, b.statut_disponibilite)}
+                        </span>
+                      )}
+                    </div>
+                    <div className="cal-bien-card-body">
+                      <div className="cal-bien-card-title">{b.titre}</div>
+                      <div className="cal-bien-card-ref">{b.reference}</div>
+                      <div className="cal-bien-card-line">
+                        <MapPin className="icon-sm" />
+                        <span>{adresse || "-"}</span>
+                      </div>
+                      {b.prix != null && (
+                        <div className="cal-bien-card-prix">
+                          {Number(b.prix).toLocaleString()} MRU
+                          {b.unite_prix && <span className="muted"> / {uniteLabel(t, b.unite_prix)}</span>}
+                        </div>
+                      )}
+                      <div className="cal-bien-card-cta">
+                        <CalendarDays className="icon-sm" />
+                        {selecting === b.reference ? t("common.loading") : t("indisponibilites.openCalendar")}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </>
       )}
 
       {bien && (

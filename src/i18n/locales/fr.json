@@ -236,17 +236,20 @@
     "fieldReason": "Motif",
     "fieldReasonPlaceholder": "Deja reserve",
     "empty": "Aucune periode bloquee.",
-    "searchPlaceholder": "Reference du bien (ex: AGH-APP-1234ABCD)",
-    "searchButton": "Rechercher",
-    "searchNotFound": "Aucun bien trouve avec cette reference.",
-    "changeButton": "Changer de bien",
+    "searchPlaceholder": "Rechercher par reference, titre, adresse, quartier ou ville",
+    "changeButton": "Retour a la liste",
     "calendarTitle": "Calendrier de disponibilite",
     "periodsTitle": "Periodes bloquees",
     "addPeriod": "Bloquer une periode",
     "editPeriod": "Modifier la periode",
     "noPeriods": "Aucune periode bloquee pour ce bien.",
-    "searchHint": "Entrez la reference exacte du bien pour afficher et modifier son calendrier de reservation.",
-    "notApplicableMois": "Ce bien est loue au mois : il utilise un statut de disponibilite manuel (modifiable depuis la fiche du bien), pas de calendrier jour par jour."
+    "notApplicableMois": "Ce bien est loue au mois : il utilise un statut de disponibilite manuel (modifiable depuis la fiche du bien), pas de calendrier jour par jour.",
+    "listHint": "Biens en location a la journee : cliquez sur un bien pour voir et modifier ses jours disponibles et indisponibles.",
+    "noBiens": "Aucun bien en location a la journee ne correspond a la recherche.",
+    "colReference": "Reference",
+    "colAdresse": "Adresse",
+    "colType": "Type",
+    "openCalendar": "Voir le calendrier"
   },
   "plansQuartier": {
     "title": "Plans de quartier",
@@ -308,11 +311,45 @@
     "fieldZonePrix": "Prix de vente (MRU)",
     "zonePublishHelp": "Nom, superficie et prix requis pour publier. Une fois publiee, la zone obtient sa propre fiche cote client (affichee comme un espace/parc, jamais comme un terrain).",
     "zoneAlreadyPublished": "Deja publiee (bien #{{id}}) - modifiable depuis la page Biens.",
-    "publishZone": "Publier comme espace"
+    "publishZone": "Publier comme espace",
+    "startDrawingZone": "Ajouter une mosquée / un parc",
+    "newZone": "Nouvelle zone (mosquée, parc...)",
+    "fieldZoneType": "Type de zone",
+    "zoneNomPlaceholder": "Ex : Parc central",
+    "confirmDeleteZone": "Supprimer la zone \"{{nom}}\" du plan ?",
+    "zoneCreateNotAllowed": "Le serveur n'autorise pas encore la creation/suppression de zones (/zones-plan/). Mettez a jour le backend.",
+    "typeZone": {
+      "espace_vert": "Parc / espace vert",
+      "espace_public": "Espace public",
+      "equipement_public": "Equipement public",
+      "mosquee": "Mosquee",
+      "autre": "Autre"
+    }
   },
   "calendar": {
-    "months": ["Janvier", "Fevrier", "Mars", "Avril", "Mai", "Juin", "Juillet", "Aout", "Septembre", "Octobre", "Novembre", "Decembre"],
-    "daysShort": ["L", "M", "M", "J", "V", "S", "D"],
+    "months": [
+      "Janvier",
+      "Fevrier",
+      "Mars",
+      "Avril",
+      "Mai",
+      "Juin",
+      "Juillet",
+      "Aout",
+      "Septembre",
+      "Octobre",
+      "Novembre",
+      "Decembre"
+    ],
+    "daysShort": [
+      "L",
+      "M",
+      "M",
+      "J",
+      "V",
+      "S",
+      "D"
+    ],
     "available": "Disponible",
     "blocked": "Indisponible"
   },

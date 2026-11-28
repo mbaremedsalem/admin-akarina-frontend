@@ -22,7 +22,9 @@ import BienForm, { stateFromBien } from "./BienForm";
 
 export default function BiensPage() {
   const { t } = useTranslation();
-  const { items: biens, loading, error, reload, setItems } = useResource("/biens/");
+  // sur_carte=false : les terrains dessines sur un plan se gerent depuis
+  // l'editeur de plan, ils ne doivent pas encombrer la liste des biens.
+  const { items: biens, loading, error, reload, setItems } = useResource("/biens/", { sur_carte: "false" });
   const { items: villes } = useResource("/villes/");
   const { items: quartiers } = useResource("/quartiers/");
   const { items: equipements } = useResource("/equipements/");
